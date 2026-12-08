@@ -6,7 +6,7 @@ comp = -c -O2
 link = -O2 
 
 # Binary name
-N  = dbsr_hf
+N  = dbsr_hf.x
 
 # locate your bin directory with executables if desired:
 BINDIR = ../
