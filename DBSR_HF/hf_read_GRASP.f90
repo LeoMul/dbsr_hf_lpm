@@ -40,6 +40,11 @@
       is = n/1000; n = n - is*1000
       ii = Ifind_orb(n,kappa,is)
       if(ii.eq.0) go to 1
+      if (energy > 0) then 
+         write(0,*) "Orbital read from GRASP - sign of energy flipped & 
+         for now, as GRASP assumes E>0 but this code does not."
+         energy = -1. * energy 
+      end if 
       e(ii,ii) = energy
 
 ! ... remove unphysical oscilations in the end:

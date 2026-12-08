@@ -84,7 +84,7 @@
       else
 
        if(term.ne.'jj') Call Conf_energies
-       if(term.eq.'jj') Call State_energies
+       !if(term.eq.'jj') Call State_energies
 
       end if
 

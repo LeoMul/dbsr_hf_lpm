@@ -51,7 +51,7 @@
 
       Character(6)   :: atom = ' '
       Character(6)   :: ion  = ' '
-      Character(160) :: configuration = ' ', conf_AV = ' ', conf_LS = ' '
+      Character(200) :: configuration = ' ', conf_AV = ' ', conf_LS = ' '
       Character(6)   :: term = 'LS'
       Character(80)  :: anit = 'all'
 

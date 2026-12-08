@@ -20,7 +20,7 @@
       Character(mlab), allocatable :: Labels(:)
       Integer :: ilabel=0
 
-      Integer, parameter :: mcoef = 1000
+      Integer, parameter :: mcoef = 10000
       Integer :: ncoef
       Real(8) :: coefs(mcoef)
       Integer :: icoefs(5,mcoef)
@@ -453,11 +453,13 @@
       Real(8) :: eval(m)
       Real(8) :: work(3*n-1)
       Integer :: lwork
-
+      real(8) :: t1,t2 
       lwork = 3*n-1
-
+      write(0,*) 'I am in dsyev for size ',m
+      call cpu_time(t1)
       Call DSYEV(job,UPLO,n,A,m,eval,WORK,LWORK,INFO )
-
+      call cpu_time(t2)
+      write(0,*) 'Exited DSYEV',t2-t1 
       if(INFO.ne.0) write(*,*) 'LAP_DSYEV: DSYEV(lapack) gives INFO = ',INFO
 
       End Subroutine LAP_DSYEV

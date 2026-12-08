@@ -224,11 +224,13 @@
 
       i = 1
       Do j=ncore+1,nwf
+       WRITE(0,*) i+11,len(conf_AV)
        if(i+11 >= len(conf_AV)) Stop &
         'Stop: Too many "Peel orbitals", move some to Core in header'
        write(conf_AV(i:),'(a5,a1,f4.1,a1)') &
         ebs(j),'(',qsum(j),')'
        i = i + 11
+       write(0,'(a5,a1,f7.4,a1)') ebs(j),'(',qsum(j),')'
       End do
       Call Clean_a(conf_AV)
       Call Clean_a(configuration)

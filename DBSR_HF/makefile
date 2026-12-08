@@ -2,8 +2,8 @@
 FC = gfortran
 
 #  FORTRAN options for compilation and link:
-comp = -c -O2
-link = -O2
+comp = -c -O2 
+link = -O2 
 
 # Binary name
 N  = dbsr_hf
@@ -18,9 +18,10 @@ BINDIR = ../
 #LIBDIR = $(HOME)/T/LIBS_new
 #LAPACK = $(LIBDIR)/lapack.a
 #BLAS =   $(LIBDIR)/blas.a
-LAPACK = -llapack
-BLAS   = -lblas
-
+#LAPACK = -llapack
+#BLAS   = -lblas
+BLAS   = /Users/leomulholland/OpenBLAS/libopenblas_vortexp-r0.3.29.dev.a 
+LAPACK = /Users/leomulholland/OpenBLAS/libopenblas_vortexp-r0.3.29.dev.a
 # source files:
 S  =    dbsr_lib_zcom.f90            dbsr_lib_zconfjj.f90      dbsr_lib_dbs.f90       \
   	     hf_MOD_dbsr_hf.f90           hf_MOD_df_orbitals.f90    hf_MOD_energy.f90      \

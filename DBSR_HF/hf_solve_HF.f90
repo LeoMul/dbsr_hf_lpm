@@ -119,6 +119,7 @@
       Real(8), intent(inout) :: hfm(ms,ms)
       Real(8), intent(out)   :: v(ms)
       Real(8) :: aa(ms,ms),ss(ms,ms),w(3*ms),eval(ms),a(ms),s(ms),zz
+      real(8) :: lpmt1, lpmt2
       Integer :: j, jp, info, k,kk,m,mm, ipos(1)
 
       Real(8) :: t1,t2
@@ -153,8 +154,11 @@
       End do
 
 ! ... evaluates the eigenvalues and eigenvectors (LAPACK routine):
-
+!      write(0,*) 'Entering dsygv'
+      call cpu_time(lpmt1)
       Call dsygv(1,'V','L',kk,aa,ms,ss,ms,eval,w,3*ms,INFO)
+      call cpu_time(lpmt2)
+!      write(0,*) 'Exiting dsygv',lpmt2-lpmt1
       if (info /= 0) then
        write(scr,'(a,i6)') 'Error in Eigenvalue routine, dsygv', info
        Stop ' '
