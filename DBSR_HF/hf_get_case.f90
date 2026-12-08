@@ -128,6 +128,13 @@
       Call Read_ipar(inp,'max_it' ,max_it )
       Call Read_ipar(inp,'newton' ,newton )
       Call Read_ipar(inp,'rotate' ,rotate )
+! >>> LPM-DAMP (begin)
+      Call Read_rpar(inp,'acc'    ,acc    )
+! <<< LPM-DAMP (end)
+! >>> LPM-ADAPT (begin)
+      Call Read_ipar(inp,'acc_adapt',acc_adapt)
+      Call Read_rpar(inp,'acc_max',acc_max)
+! <<< LPM-ADAPT (end)
       Call Read_ipar(inp,'debug'  ,debug  )
       Call Read_ipar(inp,'ilzero' ,ilzero )
       Call Read_ipar(inp,'ibzero' ,ibzero )
@@ -162,6 +169,16 @@
       Call Read_iarg('max_it' ,max_it )
       Call Read_iarg('newton' ,newton )
       Call Read_iarg('rotate' ,rotate )
+! >>> LPM-DAMP (begin)
+      Call Read_rarg('acc'    ,acc    )
+      if(acc.lt.0.d0.or.acc.ge.1.d0) Stop 'acc must be in [0,1)'
+! <<< LPM-DAMP (end)
+! >>> LPM-ADAPT (begin)
+      Call Read_iarg('acc_adapt',acc_adapt)
+      Call Read_rarg('acc_max',acc_max)
+      if(acc_max.lt.0.d0.or.acc_max.ge.1.d0) Stop 'acc_max must be in [0,1)'
+      if(acc_adapt.lt.0.or.acc_adapt.gt.1) Stop 'acc_adapt must be 0 or 1'
+! <<< LPM-ADAPT (end)
       Call Read_iarg('debug'  ,debug  )
       Call Read_iarg('ilzero' ,ilzero )
       Call Read_iarg('ibzero' ,ibzero )
@@ -276,6 +293,19 @@
       if(rotate.gt.0) &
       write(log,'(a,i2,T25,a)') 'rotate  = ',rotate, &
                 '- use rotations of orbitals'
+! >>> LPM-DAMP (begin)
+      if(acc.gt.0.d0) &
+      write(log,'(a,f6.3,T25,a)') 'acc     = ',acc, &
+                '- orbital damping factor'
+! <<< LPM-DAMP (end)
+! >>> LPM-ADAPT (begin)
+      if(acc_adapt.gt.0) then
+      write(log,'(a,i2,T25,a)') 'acc_adapt=',acc_adapt, &
+                '- adaptive damping'
+      write(log,'(a,f6.3,T25,a)') 'acc_max = ',acc_max, &
+                '- upper limit for adaptive damping'
+      end if
+! <<< LPM-ADAPT (end)
 
       Call Write_inp
 
@@ -695,6 +725,19 @@
                 '- minimum zero B-splines in the end'
       write(inp,'(a,i2,T40,a)') 'rotate  = ',rotate, &
                 '- use orbital rotation'
+! >>> LPM-DAMP (begin)
+      if(acc.gt.0.d0) &
+      write(inp,'(a,f6.3,T40,a)') 'acc     = ',acc, &
+                '- orbital damping factor (0 = none)'
+! <<< LPM-DAMP (end)
+! >>> LPM-ADAPT (begin)
+      if(acc_adapt.gt.0) then
+      write(inp,'(a,i2,T40,a)') 'acc_adapt = ',acc_adapt, &
+                '- adaptive damping (0 = fixed acc)'
+      write(inp,'(a,f6.3,T40,a)') 'acc_max = ',acc_max, &
+                '- upper limit for adaptive damping'
+      end if
+! <<< LPM-ADAPT (end)
       write(inp,'(a,i2,T40,a)') 'debug   = ',debug,  &
                 '- additional debug output'
 

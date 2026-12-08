@@ -11,6 +11,14 @@
       Real(8) :: hfm(ms,ms), v(ms), et
       Real(8), external :: QUADR
       Integer :: ip, i,j, it
+! >>> LPM-DAMP (begin)
+      Integer :: ipos(1)
+! <<< LPM-DAMP (end)
+! >>> LPM-ADAPT (begin)
+      Real(8), allocatable :: acc_i(:), dv(:), dv_old(:,:)
+      Logical, allocatable :: have_dv(:)
+      Real(8) :: aa, cosd
+! <<< LPM-ADAPT (end)
 
       Real(8) :: t1,t2,t3,t4 , S1,S2
       Real(8), external :: RRTC
@@ -19,6 +27,10 @@
 
       et = etotal
       dpm = 0.d0
+! >>> LPM-ADAPT (begin): per-orbital damping starts at acc
+      Allocate(acc_i(nbf), dv(ms), dv_old(ms,nbf), have_dv(nbf))
+      acc_i = acc; dv_old = 0.d0; have_dv = .false.
+! <<< LPM-ADAPT (end)
       Do it = 1,max_it
        write(log,'(//A,I6/A/)') 'Iteration ',it, &
                                 '----------------'
@@ -47,6 +59,57 @@
         end if
 
         write(log,'(A5,f16.8,1PD13.2,I8)')  ebs(i),e(i,i),dpm(i),mbs(i)
+
+! >>> LPM-DAMP (begin): damped update  p_new = (1-acc)*v + acc*p_old
+!     dpm(i) above is still from the undamped v, so convergence tests
+!     keep their meaning; acc=0 (default) skips this block entirely.
+       if(acc.gt.0.d0 .or. acc_adapt.gt.0) then      ! LPM-ADAPT: was (acc.gt.0.d0)
+        ! .. align sign of v with old orbital (hf_eiv fixes sign by maxloc)
+        S1 = QUADR(v,p(1,1,i),0)
+        if(S1.lt.0.d0) v = -v
+! >>> LPM-ADAPT (begin): choose damping aa for this orbital.
+!     dv = undamped correction v-p_old, dv_old = the one from last iteration.
+!     acc_adapt=1: compare directions of dv and dv_old:
+!       reversed (cos<-0.2) -> oscillation -> move acc_i halfway to acc_max
+!       same     (cos>+0.2) -> monotone    -> acc_i*0.8 (damping only slows)
+        aa = acc
+        if(acc_adapt.gt.0) then
+         dv(1:ns)    = v(1:ns)    - p(1:ns,1,i)
+         dv(ns+1:ms) = v(ns+1:ms) - p(1:ns,2,i)
+         if(have_dv(i)) then
+          cosd = dot_product(dv,dv_old(:,i)) / &
+                 max(1.d-300, sqrt(dot_product(dv,dv)*dot_product(dv_old(:,i),dv_old(:,i))))
+          if(cosd.lt.-0.2d0) then
+           acc_i(i) = acc_i(i) + 0.5d0*(acc_max-acc_i(i))
+          elseif(cosd.gt.0.2d0) then
+           acc_i(i) = 0.8d0*acc_i(i); if(acc_i(i).lt.1.d-2) acc_i(i)=0.d0
+          end if
+          if(debug.gt.0) write(log,'(a5,a,f8.4,a,f6.3)') ebs(i),' cos(dv,dv_old) =',cosd,'  acc_i =',acc_i(i)
+         end if
+         dv_old(:,i) = dv; have_dv(i) = .true.
+         aa = acc_i(i)
+        end if
+! <<< LPM-ADAPT (end)
+        v(1:ns)    = (1.d0-aa)*v(1:ns)    + aa*p(1:ns,1,i)     ! LPM-ADAPT: acc -> aa
+        v(ns+1:ms) = (1.d0-aa)*v(ns+1:ms) + aa*p(1:ns,2,i)     ! LPM-ADAPT: acc -> aa
+        ! .. restore orthogonality (same constraints as in hf_eiv)
+        Do j = 1,nwf
+         if(j.eq.i) Cycle
+         if(e(i,j) < 1.d-10) Cycle
+         if(kbs(i).ne.kbs(j)) Cycle
+         S2 = QUADR(v,p(1,1,j),0)
+         v(1:ns)    = v(1:ns)    - S2*p(1:ns,1,j)
+         v(ns+1:ms) = v(ns+1:ms) - S2*p(1:ns,2,j)
+        End do
+        ! .. renormalize
+        S2 = QUADR(v,v,0)
+        v = v/sqrt(S2)
+        ! .. restore hf_eiv sign convention (largest coefficient > 0) so
+        !    stored orbitals and dpm use the same phase as the original code
+        ipos = maxloc(abs(v))
+        if(v(ipos(1)).lt.0.d0) v = -v
+       end if
+! <<< LPM-DAMP (end)
 
 
         Call Put_pv(i,v)
@@ -89,6 +152,17 @@
        if ( orb_diff < orb_tol .and. scf_diff  < scf_tol ) Exit
 
       End do ! over iterations
+
+! >>> LPM-WARN (begin): no convergence within max_it (loop ran out, it=max_it+1)
+      if(it.gt.max_it) then
+       write(scr,'(/a,i4,a)') 'WARNING: no convergence after max_it =',max_it,' iterations.'
+       write(scr,'(a)') 'The SCF iterations may be stuck in an oscillation; try rerunning with'
+       write(scr,'(a/)') 'damping, e.g. acc_adapt=1 (adaptive) or acc=0.4 (fixed).'
+       write(log,'(/a,i4,a)') 'WARNING: no convergence after max_it =',max_it,' iterations.'
+       write(log,'(a)') 'The SCF iterations may be stuck in an oscillation; try rerunning with'
+       write(log,'(a/)') 'damping, e.g. acc_adapt=1 (adaptive) or acc=0.4 (fixed).'
+      end if
+! <<< LPM-WARN (end)
 
       if(debug.gt.0) &
       write(scr,'(a,T30,f10.2,a)') 'time_eiv:',time_hf_eiv,'  sec'

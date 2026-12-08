@@ -20,8 +20,8 @@ BINDIR = ../
 #BLAS =   $(LIBDIR)/blas.a
 #LAPACK = -llapack
 #BLAS   = -lblas
-BLAS   = /Users/leomulholland/OpenBLAS/libopenblas_vortexp-r0.3.29.dev.a 
-LAPACK = /Users/leomulholland/OpenBLAS/libopenblas_vortexp-r0.3.29.dev.a
+BLAS   = -lopenblas 
+LAPACK = 
 # source files:
 S  =    dbsr_lib_zcom.f90            dbsr_lib_zconfjj.f90      dbsr_lib_dbs.f90       \
   	     hf_MOD_dbsr_hf.f90           hf_MOD_df_orbitals.f90    hf_MOD_energy.f90      \

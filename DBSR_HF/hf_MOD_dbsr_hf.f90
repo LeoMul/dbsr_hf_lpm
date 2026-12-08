@@ -68,6 +68,13 @@
       Real(8) :: end_tol=1.d-07
       Real(8) :: eps_ovl=1.d-07
       Integer :: max_it = 75
+! >>> LPM-DAMP (begin): orbital damping factor, p_new=(1-acc)*v+acc*p_old
+      Real(8) :: acc = 0.d0      ! 0 -> original (undamped) behaviour
+! <<< LPM-DAMP (end)
+! >>> LPM-ADAPT (begin): adaptive per-orbital damping (acc_adapt=1)
+      Integer :: acc_adapt = 0   ! 0 -> fixed acc (LPM-DAMP only), 1 -> adaptive
+      Real(8) :: acc_max = 0.8d0 ! upper limit for adaptive damping
+! <<< LPM-ADAPT (end)
 
 ! ... debug options:
 
