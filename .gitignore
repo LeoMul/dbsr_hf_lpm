@@ -27,7 +27,7 @@
 *.lib
 
 # Executables
-dbsr_hf
+dbsr_hf.x
 *.exe
 *.out
 *.app
