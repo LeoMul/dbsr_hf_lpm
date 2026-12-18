@@ -6,6 +6,7 @@ Modifications by LPM:
 - larger configuration expansions supported by increasing the length of the conf variable
 - deactivate CI for EAL, have a faster code handle this.
 - added fixed and adaptive orbital damping for the SCF iterations, activate with e.g. `acc=0.4` for fixed damping or `acc_adapt=1` for adaptive (off by default).
+- the log now lists the orbital energies of the initial estimates (file/hydrogenic value and `<F>`, the expectation value of the DF operator built from the initial orbitals) before the first iteration.
 
 Consult the original publication and the [user guide](https://github.com/compas/dbsr_hf/blob/master/DBSR_HF_user-guide.pdf) for details.
 
