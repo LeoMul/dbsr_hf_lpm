@@ -194,6 +194,11 @@
       Real(8), intent(out)   :: v(ms)
       Real(8) :: aa(ms,ms),ss(ms,ms),w(3*ms),eval(ms),a(ms),s(ms),zz
       real(8) :: lpmt1, lpmt2
+! >>> LPM-SPEED (begin)
+      Real(8) :: gap
+      Logical :: near
+      Logical, allocatable, save :: warned(:)
+! <<< LPM-SPEED (end)
       Integer :: j, jp, info, k,kk,m,mm, ipos(1)
 
       Real(8) :: t1,t2
@@ -230,7 +235,29 @@
 ! ... evaluates the eigenvalues and eigenvectors (LAPACK routine):
 !      write(0,*) 'Entering dsygv'
       call cpu_time(lpmt1)
-      Call dsygv(1,'V','L',kk,aa,ms,ss,ms,eval,w,3*ms,INFO)
+! >>> LPM-SPEED (begin): dsygv finds all eigenvectors, but we need only one
+!     (except for out_nl). hf_eiv_one gives all eigenvalues and the vector
+!     with index mm (selected as below), placed in the same column aa(:,mm)
+      if(out_nl.gt.0.and.i.eq.nwf) then
+       Call dsygv(1,'V','L',kk,aa,ms,ss,ms,eval,w,3*ms,INFO)
+      else
+       Call hf_eiv_one(kk,ms,aa,ss,eval,m,-1.999*c_au**2,gap,near,INFO)
+       if(near) then
+        write(log,'(a,a,a,1PE10.2,a)') 'WARNING: ',ebs(i), &
+         ' eigenvalue is nearly degenerate, gap =',gap,' au; full dsygv is used'
+        if(.not.allocated(warned)) then
+         Allocate(warned(nbf)); warned = .false.
+        end if
+        if(.not.warned(i)) then      ! on screen only once for each orbital
+         write(scr,'(/a,a,a,1PE10.2,a)') 'WARNING: ',ebs(i), &
+          ' eigenvalue is nearly degenerate with a neighbour, gap =',gap,' au.'
+         write(scr,'(a)') 'The full eigensolver (dsygv) is used instead of the one-vector solver.'
+         write(scr,'(a/)') 'Check this orbital: the wanted state may be ambiguous (see log for all cases).'
+         warned(i) = .true.
+        end if
+       end if
+      end if
+! <<< LPM-SPEED (end)
       call cpu_time(lpmt2)
 !      write(0,*) 'Exiting dsygv',lpmt2-lpmt1
       if (info /= 0) then
@@ -286,3 +313,84 @@
 
       End Subroutine hf_eiv
 
+
+! >>> LPM-SPEED (begin)
+!======================================================================
+      Subroutine hf_eiv_one(n,ms,aa,ss,eval,m,zz,gap,near,info)
+!======================================================================
+!     Generalized problem  aa*x = eval*ss*x  (lower triangles are used):
+!     same steps as in LAPACK dsygv, but only one eigenvector is found,
+!     namely the m-th one above the energy zz.
+!     On exit: eval - all eigenvalues, aa(:,mm) - the chosen vector, x^T*ss*x=1
+!
+!     One vector is well defined only if its eigenvalue is separated from the
+!     neighbours: gap - distance to the nearest one. If gap is comparable with
+!     the rounding errors of eigenvalues (~ epsilon*max|eval|, usually 3e-8 au;
+!     we require 1e4 times more), near=.true. and all vectors are found by dsygv
+!----------------------------------------------------------------------
+      Implicit none
+      Integer, intent(in) :: n,ms,m
+      Integer, intent(out) :: info
+      Real(8), intent(in) :: zz
+      Real(8), intent(inout) :: aa(ms,ms),ss(ms,ms)
+      Real(8), intent(out) :: eval(ms), gap
+      Logical, intent(out) :: near
+      Integer, parameter :: nb = 32
+      Real(8) :: d(n),e(n),ee(n),tau(n),x(n),w(1),work((nb+5)*n)
+      Real(8) :: a0(n,n),s0(n,n),y(n)
+      Integer :: j,mm, iblock(n),isplit(n),iwork(n),ifail(1)
+
+      near = .false.; gap = 0.d0
+      a0 = aa(1:n,1:n); s0 = ss(1:n,1:n)
+
+! ... reduction to the standard problem and then to tridiagonal form (d,e)
+
+      Call dpotrf('L',n,ss,ms,info);                              if(info.ne.0) Return
+      Call dsygst(1,'L',n,aa,ms,ss,ms,info);                      if(info.ne.0) Return
+      Call dsytrd('L',n,aa,ms,d,e,tau,work,size(work),info);      if(info.ne.0) Return
+
+! ... all eigenvalues:
+
+      eval(1:n) = d; ee = e
+      Call dsterf(n,eval,ee,info);                                if(info.ne.0) Return
+
+      mm=0
+      Do j=1,n; mm = j; if(eval(j).gt.zz) Exit; End do
+      mm = m + mm - 1
+
+! ... check the separation from the neighbours:
+
+      gap = huge(gap)
+      if(mm.gt.1) gap = min(gap, eval(mm)-eval(mm-1))
+      if(mm.lt.n) gap = min(gap, eval(mm+1)-eval(mm))
+      if(gap.lt.1.d4*epsilon(gap)*maxval(abs(eval(1:n)))) then
+       near = .true.
+       aa(1:n,1:n) = a0; ss(1:n,1:n) = s0
+       Call dsygv(1,'V','L',n,aa,ms,ss,ms,eval,work,size(work),info)
+       Return
+      end if
+
+! ... eigenvector mm by inverse iterations, and back transformation:
+
+      w(1) = eval(mm); iblock = 1; isplit = n
+      Call dstein(n,d,e,1,w,iblock,isplit,x,n,work,iwork,ifail,info);  if(info.ne.0) Return
+      Call dormtr('L','L','N',n,1,aa,ms,tau,x,n,work,size(work),info); if(info.ne.0) Return
+      Call dtrsv('L','T','N',n,ss,ms,x,1)
+
+! ... one inverse iteration with the original matrices, to remove the
+!     rounding errors of the reduction:
+
+      Call dsymv('L',n,1.d0,s0,n,x,1,0.d0,y,1)
+      a0 = a0 - eval(mm)*s0
+      Call dsysv('L',n,1,a0,n,iwork,y,n,work,size(work),info)
+      if(info.lt.0) Return
+      if(info.eq.0) then
+       Call dsymv('L',n,1.d0,s0,n,y,1,0.d0,x,1)
+       x = y/sqrt(dot_product(x,y))
+      end if
+      info = 0
+
+      aa(1:n,mm) = x
+
+      End Subroutine hf_eiv_one
+! <<< LPM-SPEED (end)

@@ -50,6 +50,11 @@
 
 ! ... exchange contribution
 
+! >>> LPM-SPEED (begin): the pqpq and qpqp exchange blocks are the transpose
+!     of each other and Update_hs adds a block together with its transpose,
+!     so we calculate only pqpq and add it twice
+       if(ii.eq.2.and.jj.eq.1) Cycle
+! <<< LPM-SPEED (end)
        xx = 0.d0; met=0
        Do j = 1,nbf
         c = b(i,j,k); if (c.eq.0.d0) cycle
@@ -58,6 +63,7 @@
        End do
        if(met.gt.0) Call Convol(ns,ks,x,xx,4,'s','s')
        if(met.gt.0) Call Update_hs(ms,hfm,ii,jj,ns,ks,x,'x')
+       if(met.gt.0.and.ii.ne.jj) Call Update_hs(ms,hfm,ii,jj,ns,ks,x,'x')  ! LPM-SPEED
 
       End do ! over k
       End do; End do ! over itype

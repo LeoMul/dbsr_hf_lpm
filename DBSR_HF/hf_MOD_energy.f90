@@ -188,12 +188,16 @@
 
        valueI(i) = Vp_dhl (kbs(i),p(1,1,i),kbs(i),p(1,1,i))
 
-       Do j = 1,i  ! nbf
-        Do  k = 0,2*min0(l(i),l(j)),2
-         if(a(i,j,k).eq.0.d0) Cycle
-         value(i,j,k) = hf_fk(i,j,k)
-       End do
-       End do
+! >>> LPM-SPEED (begin): the potential of orbital i is the same for all j,
+!     so hf_fk_all convolutes it only once for each k. It replaces:
+!      Do j = 1,i  ! nbf
+!       Do  k = 0,2*min0(l(i),l(j)),2
+!        if(a(i,j,k).eq.0.d0) Cycle
+!        value(i,j,k) = hf_fk(i,j,k)
+!      End do
+!      End do
+       Call hf_fk_all(i)
+! <<< LPM-SPEED (end)
 
        Do  j = 1,i-1 ! nbf
         Do k = abs(l(i)-l(j)),l(i)+l(j),2

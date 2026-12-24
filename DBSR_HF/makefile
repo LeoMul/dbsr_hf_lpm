@@ -2,8 +2,8 @@
 FC = gfortran
 
 #  FORTRAN options for compilation and link:
-comp = -c -O2 
-link = -O2 
+comp = -c -O3 
+link = -O3 
 
 # Binary name
 N  = dbsr_hf.x

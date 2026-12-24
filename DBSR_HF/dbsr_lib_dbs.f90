@@ -2190,6 +2190,19 @@
 
       t1 = RRTC()
 
+! >>> LPM-SPEED (begin): fast kernels for the symmetric cases used in the SCF;
+!     same sums as in the original loops below, ordered along memory
+      if(sym_i.eq.'s'.and.sym_j.eq.'s'.and.icase.ne.3) then
+       if(icase.eq.1) Call convol_ss1(ns,ks,a,d,rkb)
+       if(icase.eq.2) Call convol_ss2(ns,ks,a,d,rkb)
+       if(icase.eq.4) Call convol_ss4(ns,ks,a,d,rkb)
+       t2 = RRTC()
+       ic_convol = ic_convol + 1
+       if(icase.le.2) time_convol=time_convol + (t2-t1)
+       Return
+      end if
+! <<< LPM-SPEED (end)
+
       if(icase.le.2) a(1:ns,1:ks)=0.d0
       if(icase.gt.2) a(1:ns,1:ns)=0.d0
 
@@ -2429,6 +2442,111 @@
       if(icase.le.2) time_convol=time_convol + (t2-t1)
 
       End Subroutine convol
+
+
+! >>> LPM-SPEED (begin)
+!======================================================================
+      Subroutine convol_ss1(ns,ks,a,d,r)
+!======================================================================
+!     convol, icase=1, sym_i=sym_j='s':  a(i,ip) = SUM_j,jp d(j,jp)*r(i,j,ip,jp)
+!     inner loop runs over the first index of r (contiguous in memory),
+!     four j-columns at once
+!----------------------------------------------------------------------
+      Implicit none
+      Integer, intent(in) :: ns,ks
+      Real(8), intent(in) :: d(ns,ks), r(ns,ns,ks,ks)
+      Real(8), intent(out) :: a(ns,ks)
+      Integer :: i,j,ip,jp,ni,nj
+
+      a = 0.d0
+      do jp=1,ks; nj=ns-jp+1
+      do ip=1,ks; ni=ns-ip+1
+       do j=1,nj-3,4
+        do i=1,ni
+         a(i,ip) = a(i,ip) + d(j  ,jp)*r(i,j  ,ip,jp) + d(j+1,jp)*r(i,j+1,ip,jp) &
+                           + d(j+2,jp)*r(i,j+2,ip,jp) + d(j+3,jp)*r(i,j+3,ip,jp)
+        end do
+       end do
+       do j=4*(nj/4)+1,nj
+        do i=1,ni
+         a(i,ip) = a(i,ip) + d(j,jp)*r(i,j,ip,jp)
+        end do
+       end do
+      end do; end do
+
+      End Subroutine convol_ss1
+
+
+!======================================================================
+      Subroutine convol_ss2(ns,ks,a,d,r)
+!======================================================================
+!     convol, icase=2, sym_i=sym_j='s':  a(j,jp) = SUM_i,ip d(i,ip)*r(i,j,ip,jp)
+!     dot-products with 8 partial sums, to allow vectorization
+!----------------------------------------------------------------------
+      Implicit none
+      Integer, intent(in) :: ns,ks
+      Real(8), intent(in) :: d(ns,ks), r(ns,ns,ks,ks)
+      Real(8), intent(out) :: a(ns,ks)
+      Integer :: i,j,ip,jp,ni,l
+      Real(8) :: c, s(8)
+
+      a = 0.d0
+      do jp=1,ks
+      do ip=1,ks; ni=ns-ip+1
+      do j=1,ns-jp+1
+       s = 0.d0
+       do i=1,ni-7,8
+        do l=1,8
+         s(l) = s(l) + d(i+l-1,ip)*r(i+l-1,j,ip,jp)
+        end do
+       end do
+       c = SUM(s)
+       do i=8*(ni/8)+1,ni
+        c = c + d(i,ip)*r(i,j,ip,jp)
+       end do
+       a(j,jp) = a(j,jp) + c
+      end do; end do; end do
+
+      End Subroutine convol_ss2
+
+
+!======================================================================
+      Subroutine convol_ss4(ns,ks,a,d,r)
+!======================================================================
+!     convol, icase=4, sym_i=sym_j='s' (exchange);  the four symmetry
+!     related contributions are in separate loops, to allow vectorization
+!----------------------------------------------------------------------
+      Implicit none
+      Integer, intent(in) :: ns,ks
+      Real(8), intent(in) :: d(ns,ns), r(ns,ns,ks,ks)
+      Real(8), intent(out) :: a(ns,ns)
+      Integer :: i,j,ip,jp,jj,m,ni
+      Logical :: nz(ns)
+
+! ... orbitals have zero tails, corresponding columns of d can be skipped
+
+      do j=1,ns; nz(j) = any(d(:,j).ne.0.d0); end do
+
+      a = 0.d0
+      do jp=1,ks
+      do ip=1,ks; ni=ns-ip+1; m=ip-1
+      do j=1,ns-jp+1; jj=j+jp-1
+       if(nz(jj)) then
+        do i=1,ni;  a(i+m, j) = a(i+m, j) + r(i,j,ip,jp)*d(i  ,jj); end do
+        if(ip.gt.1) then
+         do i=1,ni; a(i  , j) = a(i  , j) + r(i,j,ip,jp)*d(i+m,jj); end do
+        end if
+       end if
+       if(jp.gt.1.and.nz(j)) then
+        do i=1,ni;  a(i+m,jj) = a(i+m,jj) + r(i,j,ip,jp)*d(i  , j); end do
+        if(ip.gt.1) then
+         do i=1,ni; a(i  ,jj) = a(i  ,jj) + r(i,j,ip,jp)*d(i+m, j); end do
+        end if
+       end if
+      end do; end do; end do
+
+      End Subroutine convol_ss4
+! <<< LPM-SPEED (end)
 
 
 !======================================================================
