@@ -127,6 +127,9 @@
 
       Integer :: out_w = 0     ! output in the GRASP format
       Integer :: out_plot = 0  ! output in table form
+! >>> LPM-STATES (begin): CI for the atomic state energies, term=jj  (CI=1)
+      Integer :: mode_CI = 0   ! 0 -> not calculated, 1 -> Call State_energies
+! <<< LPM-STATES (end)
 
 ! ... frequently called functions: (instead interface)
 

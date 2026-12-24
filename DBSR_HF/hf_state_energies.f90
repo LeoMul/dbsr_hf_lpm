@@ -6,8 +6,7 @@
       Use DBSR_hf
       Use DF_orbitals
       Use hf_energy
-      Use rk4_data
-      Use DBS_grid, only: ns,ks
+      Use state_matrix                          ! LPM-STATES
 
       Implicit none
 
@@ -20,20 +19,13 @@
       Character(mlab), allocatable :: Labels(:)
       Integer :: ilabel=0
 
-      Integer, parameter :: mcoef = 10000
-      Integer :: ncoef
-      Real(8) :: coefs(mcoef)
-      Integer :: icoefs(5,mcoef)
-
-      Integer :: i,j, ic,jc, ii, jj, ij, ip, i1,i2,i3,i4, k,v,met, k1,k2,k3,k4, &
-                 iset, info, nsol, ib, nc
+      Integer :: i, ic,jc, ii, ip, i1,i2, k, iset, info, nsol, ib, nc
       Integer, external :: Ifind_orb, Jdef_ncfg
 
-      Real(8) :: S(8), C, E1
-      Real(8), allocatable :: HC(:,:), HB(:,:), H(:,:), H_self(:), H_vacpol(:)
+      Real(8) :: C, E1, SE, VP
+      Real(8), allocatable :: HC(:,:), HB(:,:), H(:,:), HX(:,:)
       Real(8), allocatable :: eval(:), EE_coul(:),EE_breit(:),EE_self(:),EE_vacpol(:), &
                               EE_tot(:)
-      Real(8), external :: SMU, VP_dhl, hf_rk, sk_ppqq
 
       AF_cfg = trim(name)//BF_cfg
       Call Read_aarg('c',AF_cfg)
@@ -125,127 +117,24 @@
       End do
       close(nuc)
 
-! ... define all angular coefficients and store them in rk4_data module:
+! >>> LPM-STATES (begin): the matrix is calculated for each J-block in module
+!     state_matrix, instead of storing all angular coefficients in rk4_data
 
-      Do ic=1,nconf
-      Do jc=1,ic
-       if(JT(ic).ne.JT(jc)) Cycle
-       if(JP(ic).ne.JP(jc)) Cycle
+      if(mbreit.eq.0) Call State_matrix_init(nbf,0,nconf,msh,noc,ipc,iqc)
+      if(mbreit.gt.0) Call State_matrix_init(nbf,1,nconf,msh,noc,ipc,iqc)
 
-       Call coef_2conf_jj(noc(ic),nnc(1,ic),lnc(1,ic),jnc(1,ic),iqc(1,ic), &
-                          Jshellc(1,ic),Vshellc(1,ic),Jintrac(1,ic),  &
-                          noc(jc),nnc(1,jc),lnc(1,jc),jnc(1,jc),iqc(1,jc), &
-                          Jshellc(1,jc),Vshellc(1,jc),Jintrac(1,jc),  &
-                          mcoef,ncoef,icoefs,coefs)
+! ... QED corrections (the same for all states, they depend on qsum):
 
-       if(ncoef.eq.0.d0) Cycle;  ij = ic*ibi+jc
-
-       Do i = 1,ncoef; if(abs(coefs(i)).lt.eps_c) Cycle; met=2
-
-        k = icoefs(1,i)
-        if(k.lt.0) then; met=1; k=0; end if
-        i1=icoefs(2,i); i1=ipc(i1,ic); k1=kbs(i1)
-        i2=icoefs(3,i); i2=ipc(i2,ic); k2=kbs(i2)
-        i3=icoefs(4,i); i3=ipc(i3,jc); k3=kbs(i3)
-        i4=icoefs(5,i); i4=ipc(i4,jc); k4=kbs(i4)
-
-        Call Add_rk4_data(met*ibi+k,i1*ibi+i2,i3*ibi+i4,ij,coefs(i))
-
-        if(met.ne.2.or.mbreit.eq.0) Cycle
-
-        Do v = k-1,k+1
-         if(SMU(k1,k2,k3,k4,k,v,S).eq.0.d0) Cycle
-         S = S * coefs(i);  met = 3*ibi+v
-         Call Add_rk4_data(met,i1*ibi+i2,i3*ibi+i4,ij,S(1))
-         Call Add_rk4_data(met,i2*ibi+i1,i4*ibi+i3,ij,S(2))
-         Call Add_rk4_data(met,i3*ibi+i4,i1*ibi+i2,ij,S(3))
-         Call Add_rk4_data(met,i4*ibi+i3,i2*ibi+i1,ij,S(4))
-         Call Add_rk4_data(met,i1*ibi+i4,i3*ibi+i2,ij,S(5))
-         Call Add_rk4_data(met,i4*ibi+i1,i2*ibi+i3,ij,S(6))
-         Call Add_rk4_data(met,i3*ibi+i2,i1*ibi+i4,ij,S(7))
-         Call Add_rk4_data(met,i2*ibi+i3,i4*ibi+i1,ij,S(8))
-        End do
-       End do         ! over coeffs, i
-      End do; End do ! over states ic,jc
-
-! ... define Hamiltonia matrix:
-
-      Allocate(HC(nconf,nconf), HB(nconf,nconf), H_self(nconf), H_vacpol(nconf))
-      HC = 0.d0; HB = 0.d0; H_self = 0.d0; H_vacpol = 0.d0
-
-      ! one-electron integrals
-
-      Do i=1,nrk;  met=kr1(i)/ibi; if(met.ne.1) Cycle
-       i1 = kr2(i)/ibi;  i2 = kr3(i)/ibi
-       ic = kr4(i)/ibi;  jc = mod(kr4(i),ibi)
-       if(i1.eq.i2) then
-        HC(ic,jc) = HC(ic,jc) + crk(i)*ValueI(i1)
-       else
-        HC(ic,jc) = HC(ic,jc) + crk(i)*Vp_dhl (kbs(i1),p(1,1,i1),kbs(i2),p(1,1,i2))
-       end if
-      End do
-
-      ! two-electron Coulomb integrals: B-spline integrals should be allocated !!!
-
-      Do i=1,nrk;  met=kr1(i)/ibi; if(met.ne.2) Cycle; k = mod(kr1(i),ibi)
-       i1 = kr2(i)/ibi; i2 = mod(kr2(i),ibi)
-       i3 = kr3(i)/ibi; i4 = mod(kr3(i),ibi)
-       ic = kr4(i)/ibi; jc = mod(kr4(i),ibi)
-
-       if(mod(k+lbs(i1)+lbs(i3),2).ne.0) Cycle
-       if(mod(k+lbs(i2)+lbs(i4),2).ne.0) Cycle
-
-       if(ic.eq.jc.and.i1.eq.i3.and.i2.eq.i4) then            ! Fk integrals
-         i3 = max(i1,i2); i4 = min(i1,i2)
-         HC(ic,jc) = HC(ic,jc) + crk(i)*Value(i3,i4,k)
-       elseif(ic.eq.jc.and.i1.eq.i4.and.i2.eq.i3) then        ! Gk integrals
-         i3 = min(i1,i2); i4 = max(i1,i2)
-         HC(ic,jc) = HC(ic,jc) + crk(i)*Value(i3,i4,k)
-       else                                                   ! Rk integrals
-         HC(ic,jc) = HC(ic,jc) + crk(i)*hf_rk(i1,i2,i3,i4,k)
-       end if
-      End do
-
-      ! two-electron Breit integrals:
-
+      SE = 0.d0; VP = 0.d0
       if(mbreit.gt.0) then
-
-       C = 0.d0
-       Call Alloc_DBS_integrals(ns,2*ks-1,0,kmax+1,1)
-       Do i=1,nrk;  met=kr1(i)/ibi; if(met.ne.3) Cycle; k = mod(kr1(i),ibi)
-        ic = kr4(i)/ibi;  jc = kr4(i)/ibi
-        if(C.eq.0.d0) then
-         i1 = kr2(i)/ibi; i2 = mod(kr2(i),ibi)
-         i3 = kr3(i)/ibi; i4 = mod(kr3(i),ibi)
-         C =  sk_ppqq(i1,i2,i3,i4,k)
-        elseif(kr1(i).ne.kr1(i-1).or.kr2(i).ne.kr2(i-1).or. &
-               kr3(i).ne.kr3(i-1))  then
-         i1 = kr2(i)/ibi; i2 = mod(kr2(i),ibi)
-         i3 = kr3(i)/ibi; i4 = mod(kr3(i),ibi)
-         C =  sk_ppqq(i1,i2,i3,i4,k)
-        end if
-        HB(ic,jc) = HB(ic,jc) + crk(i)*C
-       End do
-
-       Do ic=1,nconf
-        Call Self_energy(C);   H_self(ic) = C
-        Call VP_energy(C);     H_vacpol(ic) = C
-       End do
-
+       Call Self_energy(SE);  Call VP_energy(VP)
       end if
-
-      Do i=1,nconf-1; Do j=i+1,nconf
-        HC(i,j) = HC(j,i);  HB(i,j) = HB(i,j)
-      End do; End do
-
-!----------------------------------------------------------------------
-! ... diagonalizing the Hamiltonian matrix:
 
       Allocate(EE_coul(nconf),EE_breit(nconf),EE_self(nconf), &
                EE_vacpol(nconf), EE_tot(nconf) )
       EE_coul=0.d0; EE_breit=0.d0; EE_self=0.d0; EE_vacpol=0.d0
 
-      Allocate(H(nconf,nconf),eval(nconf),ipe(nconf),index(nconf))
+      Allocate(ipe(nconf),index(nconf))
 
       AF = trim(name)//'.j'
       open(nuc,file=AF)
@@ -257,13 +146,27 @@
       Do ib = 1,njbl
        i1 = JTc(ib-1)+1; i2=JTc(ib); nc = i2-i1+1
 
-       H(1:nc,1:nc) = HC(i1:i2,i1:i2) + HB(i1:i2,i1:i2)
-       Do i = 1,nc
-        H(i,i) = H(i,i) + H_self(i+i1-1)
-        H(i,i) = H(i,i) + H_vacpol(i+i1-1)
-       End do
+       Allocate(HC(nc,nc),H(nc,nc),eval(nc))
+       if(mbreit.eq.0) Allocate(HB(1,1))
+       if(mbreit.gt.0) Allocate(HB(nc,nc))
 
-       Call LAP_DSYEV ('V','L',nc,nconf,H,eval,info)
+       Call State_matrix_block(nc,msh,JT(i1),noc(i1),ipc(1,i1),iqc(1,i1), &
+                   Jshellc(1,i1),Vshellc(1,i1),Jintrac(1,i1),HC,HB)
+
+       H = HC;  if(mbreit.gt.0) H = H + HB
+       Do i = 1,nc;  H(i,i) = H(i,i) + SE + VP; End do
+
+       Call LAP_DSYEVD(nc,H,eval,info)
+
+       if(mbreit.gt.0) then
+        Allocate(HX(nc,nc))
+        Call DSYMM('L','L',nc,nc,1.d0,HC,nc,H,nc,0.d0,HX,nc)
+        Do k=1,nc; EE_coul (nsol+k) = SUM(H(:,k)*HX(:,k)); End do
+        Call DSYMM('L','L',nc,nc,1.d0,HB,nc,H,nc,0.d0,HX,nc)
+        Do k=1,nc; EE_breit(nsol+k) = SUM(H(:,k)*HX(:,k)); End do
+        EE_self(nsol+1:nsol+nc) = SE;  EE_vacpol(nsol+1:nsol+nc) = VP
+        Deallocate(HX)
+       end if
 
        ipe = 0
        Do k = 1,nc
@@ -276,24 +179,17 @@
         ipe(ii)=k
         nsol = nsol + 1
         write(nuc,'(i8,2x,a)')  nsol, TRIM(Labels(ii+i1-1))
-        write(nuc,'(f16.8,3i8,f16.4)')  eval(k), JT(ib), i1,i2, EVAL(k)*au_eV
+        write(nuc,'(f16.8,3i8,f16.4)')  eval(k), JT(i1), i1,i2, EVAL(k)*au_eV
         write(nuc,'(6f20.15)') H(1:nc,k)
 
         EE_tot(nsol) =  eval(k);  index(nsol)=ii+i1-1
-
-        if(mbreit.eq.0) Cycle
-
-         Do i = 1,nc; ii=i+i1-1
-          EE_self(nsol) = EE_self(nsol) + H(i,k)*H(i,k)*H_self(ii)
-          EE_vacpol(nsol) = EE_vacpol(nsol) + H(i,k)*H(i,k)*H_vacpol(ii)
-         Do j = 1,nc; jj=j+i1-1
-          EE_coul(nsol) = EE_coul(nsol) + H(i,k)*HC(ii,jj)*H(j,k)
-          EE_breit(nsol) = EE_breit(nsol) +  H(i,k)*HB(ii,jj)*H(j,k)
-         End do; End do
-
        End do
 
+       Deallocate(HC,HB,H,eval)
       End do  ! over J-blocks, ib
+
+      Call State_matrix_free
+! <<< LPM-STATES (end)
 
 ! ... output of state energies:
 
@@ -437,31 +333,27 @@
 
       End Subroutine labelc_jj
 
+! >>> LPM-STATES (begin)
 !======================================================================
-      Subroutine LAP_DSYEV(job,UPLO,n,m,A,eval,info)
+      Subroutine LAP_DSYEVD(n,A,eval,info)
 !======================================================================
-!     Call LAPACK procedure DSYEV to obtain the eigenvalues (eval) and
+!     Call LAPACK procedure DSYEVD (divide and conquer, much faster than
+!     DSYEV for big matrices) to obtain the eigenvalues (eval) and
 !     eigenvectors (A) for Real symmetric matrix A(n,n)
-!     job = 'V' or 'N' - compute or not the eigenvectors
-!     UPLO='U'  or 'L' -  used upper or lower triangle matrix
 !---------------------------------------------------------------------
       Implicit none
-      Character(1), intent(in) :: job,UPLO
-      Integer, intent(in) :: n,m
+      Integer, intent(in) :: n
       Integer, intent(out) :: info
-      Real(8) :: A(m,m)
-      Real(8) :: eval(m)
-      Real(8) :: work(3*n-1)
-      Integer :: lwork
-      real(8) :: t1,t2 
-      lwork = 3*n-1
-      write(0,*) 'I am in dsyev for size ',m
-      call cpu_time(t1)
-      Call DSYEV(job,UPLO,n,A,m,eval,WORK,LWORK,INFO )
-      call cpu_time(t2)
-      write(0,*) 'Exited DSYEV',t2-t1 
-      if(INFO.ne.0) write(*,*) 'LAP_DSYEV: DSYEV(lapack) gives INFO = ',INFO
+      Real(8) :: A(n,n), eval(n), x(1)
+      Real(8), allocatable :: work(:)
+      Integer, allocatable :: iwork(:)
+      Integer :: lwork,liwork,ix(1)
 
-      End Subroutine LAP_DSYEV
+      Call DSYEVD('V','L',n,A,n,eval,x,-1,ix,-1,INFO)
+      lwork = x(1); liwork = ix(1)
+      Allocate(work(lwork),iwork(liwork))
+      Call DSYEVD('V','L',n,A,n,eval,work,lwork,iwork,liwork,INFO)
+      if(INFO.ne.0) write(*,*) 'LAP_DSYEVD: DSYEVD(lapack) gives INFO = ',INFO
 
-
+      End Subroutine LAP_DSYEVD
+! <<< LPM-STATES (end)

@@ -144,6 +144,7 @@
       Call Read_ipar(inp,'out_plot',out_plot)
       Call Read_ipar(inp,'mode_SE',mode_SE)
       Call Read_ipar(inp,'mode_VP',mode_VP)
+      Call Read_ipar(inp,'CI'     ,mode_CI)                      ! LPM-STATES
 
       Call Read_apar(inp,'knot',knot)
 
@@ -188,6 +189,7 @@
       Call Read_iarg('out_plot',out_plot)
       Call Read_iarg('mode_SE',mode_SE)
       Call Read_iarg('mode_VP',mode_VP)
+      Call Read_iarg('CI'     ,mode_CI)                          ! LPM-STATES
 
       Call Read_aarg('knot',knot)
 
@@ -306,6 +308,11 @@
                 '- upper limit for adaptive damping'
       end if
 ! <<< LPM-ADAPT (end)
+! >>> LPM-STATES (begin)
+      if(mode_CI.gt.0.and.term.eq.'jj') &
+      write(log,'(a,i2,T25,a)') 'CI      = ',mode_CI, &
+                '- calculate the atomic state energies'
+! <<< LPM-STATES (end)
 
       Call Write_inp
 
@@ -740,6 +747,10 @@
                 '- upper limit for adaptive damping'
       end if
 ! <<< LPM-ADAPT (end)
+! >>> LPM-STATES (begin)
+      write(inp,'(a,i2,T40,a)') 'CI      = ',mode_CI, &
+                '- atomic state energies for term=jj (0 = no)'
+! <<< LPM-STATES (end)
       write(inp,'(a,i2,T40,a)') 'debug   = ',debug,  &
                 '- additional debug output'
 
@@ -804,6 +815,10 @@
       write(inp,'(a)') '! out_w=1    - additional output of w.f. in GRASP format, name.w '
       write(inp,'(a)') '! out_nl=1   - additional output of name.nl with w.f. for outer electron'
       write(inp,'(a)') '! out_plot=1 - additional output in name.plot'
+! >>> LPM-STATES (begin)
+      write(inp,'(a)') '! CI=1       - calculate the atomic state energies for term=jj: CI between'
+      write(inp,'(a)') '!              the states in name.c, additional output in name.log and name.j'
+! <<< LPM-STATES (end)
       write(inp,'(80("_"))')
 
       rewind(inp)
