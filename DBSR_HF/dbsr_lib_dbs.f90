@@ -1524,6 +1524,16 @@
 !     contains the B-spline representation of two-electron integrals
 !     rkb(i,j;i',j') in the symmetric column storage mode:
 !                rkb(1:ns, 1:ns, 1:ks, 1:ks)
+! >>> LPM-BAND (begin): compact storage of the integrals
+!     Splines i,i' and j,j' do not overlap for |i-j| >= ks, and the integral
+!     is then a product of two one-dimensional moments. So we store only
+!     the band |i-j| < ks:
+!                rkb(m,j,ip,jp),  m = i-j+ks = 1,...,2*ks-1
+!     and four sets of moments, rkf(1:ns,1:ks,1:4):
+!                i <= j-ks:  R = rkf(i,ip,1)*rkf(j,jp,2)
+!                i >= j+ks:  R = rkf(j,jp,3)*rkf(i,ip,4)
+!     (rka and rkfa contain these arrays for all k and types of integrals)
+! <<< LPM-BAND (end)
 !     itype - character which indicates the type of integral
 !     krk   - multipole index for the integral
 !--------------------------------------------------------------------
@@ -1531,6 +1541,7 @@
 
       Integer :: krk = -100
       Real(8), pointer :: rkb(:,:,:,:)
+      Real(8), pointer :: rkf(:,:,:) => null()                 ! LPM-BAND
       Character(4) :: itype='aaaa'
 
       Integer :: kra_min = -100
@@ -1538,6 +1549,7 @@
       Integer :: ntype = 0
       Integer, allocatable :: irka(:,:)
       Real(8), allocatable, target :: rka(:,:,:,:,:,:)
+      Real(8), allocatable, target :: rkfa(:,:,:,:,:)      ! LPM-BAND
 
       Real(8) :: memory_DBS_integrals = 0.d0
 
@@ -1558,19 +1570,23 @@
       Implicit none
       Integer, intent(in) :: ns,ks,kmin,kmax,ktype
 
-      if(allocated(irka)) Deallocate (irka,rka)
+      if(allocated(irka)) Deallocate (irka,rka,rkfa)
       Allocate(irka(kmin:kmax,ktype))
-      Allocate(rka(ns,ns,ks,ks,kmin:kmax,ktype))
+! >>> LPM-BAND (begin)
+      Allocate(rka(2*ks-1,ns,ks,ks,kmin:kmax,ktype))
+      Allocate(rkfa(ns,ks,4,kmin:kmax,ktype))
+! <<< LPM-BAND (end)
       kra_min = kmin
       kra_max = kmax
       irka = -100
       ntype = ktype
 
       if (associated(rkb)) Nullify(rkb)
+      if (associated(rkf)) Nullify(rkf)
       itype='bbbb';  krk=-100
 
       memory_DBS_integrals = ((kmax-kmin+1)*ntype*4 + &
-       ns*ns*ks*ks*(kmax-kmin+1)*ktype*8)/(1024d0*1024d0)
+       8.d0*ns*ks*((2*ks-1)*ks+4)*(kmax-kmin+1)*ktype)/(1024d0*1024d0)   ! LPM-BAND
 
       Call alloc_DBS_moments
 
@@ -1585,8 +1601,9 @@
       Use DBS_integrals
 
       if (associated(rkb)) nullify(rkb)
+      if (associated(rkf)) nullify(rkf)
       itype='aaaa'; krk = -100
-      if (allocated(irka)) Deallocate(irka,rka)
+      if (allocated(irka)) Deallocate(irka,rka,rkfa)
       kra_min = -100
       kra_max = -100
       ntype = 0
@@ -2176,7 +2193,7 @@
 !     combination of sym_i and sym_j leads to different represantation
 !     for a and d:   a(ns,ks),  a(ns,2*ks+1),  a(ns,ns)
 !----------------------------------------------------------------------
-      Use DBS_integrals, only: rkb
+      Use DBS_integrals, only: rkb,rkf
       Use DBS_debug
 
       Implicit none
@@ -2190,17 +2207,23 @@
 
       t1 = RRTC()
 
-! >>> LPM-SPEED (begin): fast kernels for the symmetric cases used in the SCF;
-!     same sums as in the original loops below, ordered along memory
+! >>> LPM-SPEED (begin): fast kernels for the symmetric cases used in the SCF
+! >>> LPM-BAND  (begin): kernels use the compact storage of integrals
       if(sym_i.eq.'s'.and.sym_j.eq.'s'.and.icase.ne.3) then
-       if(icase.eq.1) Call convol_ss1(ns,ks,a,d,rkb)
-       if(icase.eq.2) Call convol_ss2(ns,ks,a,d,rkb)
-       if(icase.eq.4) Call convol_ss4(ns,ks,a,d,rkb)
+       if(icase.eq.1) Call convol_ss1(ns,ks,a,d,rkb,rkf)
+       if(icase.eq.2) Call convol_ss2(ns,ks,a,d,rkb,rkf)
+       if(icase.eq.4) Call convol_ss4(ns,ks,a,d,rkb,rkf)
        t2 = RRTC()
        ic_convol = ic_convol + 1
        if(icase.le.2) time_convol=time_convol + (t2-t1)
        Return
       end if
+
+!     original loops below need the full array rkb(ns,ns,ks,ks), which is
+!     no longer stored; these cases are not used in the program
+
+      Stop 'convol: case is not supported with band storage of integrals'
+! <<< LPM-BAND  (end)
 ! <<< LPM-SPEED (end)
 
       if(icase.le.2) a(1:ns,1:ks)=0.d0
@@ -2445,107 +2468,179 @@
 
 
 ! >>> LPM-SPEED (begin)
+! >>> LPM-BAND  (begin)
 !======================================================================
-      Subroutine convol_ss1(ns,ks,a,d,r)
+      Subroutine convol_ss1(ns,ks,a,d,r,f)
 !======================================================================
-!     convol, icase=1, sym_i=sym_j='s':  a(i,ip) = SUM_j,jp d(j,jp)*r(i,j,ip,jp)
-!     inner loop runs over the first index of r (contiguous in memory),
-!     four j-columns at once
+!     convol, icase=1, sym_i=sym_j='s':  a(i,ip) = SUM_j,jp d(j,jp)*R(i,j,ip,jp)
+!     compact storage of integrals, see module DBS_integrals
 !----------------------------------------------------------------------
       Implicit none
       Integer, intent(in) :: ns,ks
-      Real(8), intent(in) :: d(ns,ks), r(ns,ns,ks,ks)
+      Real(8), intent(in) :: d(ns,ks), r(2*ks-1,ns,ks,ks), f(ns,ks,4)
       Real(8), intent(out) :: a(ns,ks)
-      Integer :: i,j,ip,jp,ni,nj
+      Integer :: i,j,ip,jp,m
+      Real(8) :: ap(1-ks:ns+ks,ks), s2(ns), s3(ns), c
+
+! ... band, |i-j| < ks:
+
+      ap = 0.d0
+      do jp=1,ks; do ip=1,ks; do j=1,ns-jp+1; c=d(j,jp)
+       do m=1,2*ks-1; ap(j-ks+m,ip) = ap(j-ks+m,ip) + c*r(m,j,ip,jp); end do
+      end do; end do; end do
+
+! ... far part:  s2(j) - sum over all j' >= j;  s3(j) - over all j' <= j
+
+      s2 = 0.d0; s3 = 0.d0
+      do jp=1,ks; do j=1,ns-jp+1
+       s2(j) = s2(j) + f(j,jp,2)*d(j,jp)
+       s3(j) = s3(j) + f(j,jp,3)*d(j,jp)
+      end do; end do
+      do j=ns-1,1,-1; s2(j) = s2(j) + s2(j+1); end do
+      do j=2,ns;      s3(j) = s3(j) + s3(j-1); end do
 
       a = 0.d0
-      do jp=1,ks; nj=ns-jp+1
-      do ip=1,ks; ni=ns-ip+1
-       do j=1,nj-3,4
-        do i=1,ni
-         a(i,ip) = a(i,ip) + d(j  ,jp)*r(i,j  ,ip,jp) + d(j+1,jp)*r(i,j+1,ip,jp) &
-                           + d(j+2,jp)*r(i,j+2,ip,jp) + d(j+3,jp)*r(i,j+3,ip,jp)
-        end do
-       end do
-       do j=4*(nj/4)+1,nj
-        do i=1,ni
-         a(i,ip) = a(i,ip) + d(j,jp)*r(i,j,ip,jp)
-        end do
-       end do
-      end do; end do
+      do ip=1,ks
+       do i=1,ns-ip+1;                a(i,ip) = ap(i,ip); end do
+       do i=1,min(ns-ks,ns-ip+1);     a(i,ip) = a(i,ip) + f(i,ip,1)*s2(i+ks); end do
+       do i=ks+1,ns-ip+1;             a(i,ip) = a(i,ip) + f(i,ip,4)*s3(i-ks); end do
+      end do
 
       End Subroutine convol_ss1
 
 
 !======================================================================
-      Subroutine convol_ss2(ns,ks,a,d,r)
+      Subroutine convol_ss2(ns,ks,a,d,r,f)
 !======================================================================
-!     convol, icase=2, sym_i=sym_j='s':  a(j,jp) = SUM_i,ip d(i,ip)*r(i,j,ip,jp)
-!     dot-products with 8 partial sums, to allow vectorization
+!     convol, icase=2, sym_i=sym_j='s':  a(j,jp) = SUM_i,ip d(i,ip)*R(i,j,ip,jp)
+!     compact storage of integrals, see module DBS_integrals
 !----------------------------------------------------------------------
       Implicit none
       Integer, intent(in) :: ns,ks
-      Real(8), intent(in) :: d(ns,ks), r(ns,ns,ks,ks)
+      Real(8), intent(in) :: d(ns,ks), r(2*ks-1,ns,ks,ks), f(ns,ks,4)
       Real(8), intent(out) :: a(ns,ks)
-      Integer :: i,j,ip,jp,ni,l
-      Real(8) :: c, s(8)
+      Integer :: i,j,ip,jp,m
+      Real(8) :: dp(1-ks:ns+ks,ks), s(2*ks-1,ns), s1(ns), s4(ns)
+
+      dp = 0.d0
+      do ip=1,ks; dp(1:ns-ip+1,ip) = d(1:ns-ip+1,ip); end do
+
+! ... far part:  s1(i) - sum over all i' <= i;  s4(i) - over all i' >= i
+
+      s1 = 0.d0; s4 = 0.d0
+      do ip=1,ks; do i=1,ns-ip+1
+       s1(i) = s1(i) + f(i,ip,1)*d(i,ip)
+       s4(i) = s4(i) + f(i,ip,4)*d(i,ip)
+      end do; end do
+      do i=2,ns;      s1(i) = s1(i) + s1(i-1); end do
+      do i=ns-1,1,-1; s4(i) = s4(i) + s4(i+1); end do
 
       a = 0.d0
       do jp=1,ks
-      do ip=1,ks; ni=ns-ip+1
-      do j=1,ns-jp+1
+
+! ... band, |i-j| < ks; separate sums for each m, to allow vectorization
+
        s = 0.d0
-       do i=1,ni-7,8
-        do l=1,8
-         s(l) = s(l) + d(i+l-1,ip)*r(i+l-1,j,ip,jp)
-        end do
-       end do
-       c = SUM(s)
-       do i=8*(ni/8)+1,ni
-        c = c + d(i,ip)*r(i,j,ip,jp)
-       end do
-       a(j,jp) = a(j,jp) + c
-      end do; end do; end do
+       do ip=1,ks; do j=1,ns-jp+1
+        do m=1,2*ks-1; s(m,j) = s(m,j) + dp(j-ks+m,ip)*r(m,j,ip,jp); end do
+       end do; end do
+
+       do j=1,ns-jp+1;            a(j,jp) = SUM(s(:,j)); end do
+       do j=ks+1,ns-jp+1;         a(j,jp) = a(j,jp) + f(j,jp,2)*s1(j-ks); end do
+       do j=1,min(ns-ks,ns-jp+1); a(j,jp) = a(j,jp) + f(j,jp,3)*s4(j+ks); end do
+      end do
 
       End Subroutine convol_ss2
 
 
 !======================================================================
-      Subroutine convol_ss4(ns,ks,a,d,r)
+      Subroutine convol_ss4(ns,ks,a,d,r,f)
 !======================================================================
-!     convol, icase=4, sym_i=sym_j='s' (exchange);  the four symmetry
-!     related contributions are in separate loops, to allow vectorization
+!     convol, icase=4, sym_i=sym_j='s' (exchange):
+!     a(i',j) = SUM_i,j' d(i,j')*R(i,j;i',j')
+!     compact storage of integrals, see module DBS_integrals
 !----------------------------------------------------------------------
       Implicit none
       Integer, intent(in) :: ns,ks
-      Real(8), intent(in) :: d(ns,ns), r(ns,ns,ks,ks)
+      Real(8), intent(in) :: d(ns,ns), r(2*ks-1,ns,ks,ks), f(ns,ks,4)
       Real(8), intent(out) :: a(ns,ns)
-      Integer :: i,j,ip,jp,jj,m,ni
+      Integer :: i,j,ip,jp,jj,m,l,n,i1,i2
+      Real(8) :: ap(1-ks:ns+2*ks,ns), dp(1-ks:ns+2*ks,ns), &
+                 v1(ns,ns), v4(ns,ns), c
       Logical :: nz(ns)
 
 ! ... orbitals have zero tails, corresponding columns of d can be skipped
 
       do j=1,ns; nz(j) = any(d(:,j).ne.0.d0); end do
 
-      a = 0.d0
+! ... band, |i-j| < ks;  four symmetry related contributions
+
+      ap = 0.d0; dp = 0.d0; dp(1:ns,:) = d
       do jp=1,ks
-      do ip=1,ks; ni=ns-ip+1; m=ip-1
-      do j=1,ns-jp+1; jj=j+jp-1
+      do ip=1,ks; n=ip-1
+      do j=1,ns-jp+1; jj=j+jp-1; l=j-ks
        if(nz(jj)) then
-        do i=1,ni;  a(i+m, j) = a(i+m, j) + r(i,j,ip,jp)*d(i  ,jj); end do
+        do m=1,2*ks-1;  ap(l+m+n, j) = ap(l+m+n, j) + r(m,j,ip,jp)*dp(l+m  ,jj); end do
         if(ip.gt.1) then
-         do i=1,ni; a(i  , j) = a(i  , j) + r(i,j,ip,jp)*d(i+m,jj); end do
+         do m=1,2*ks-1; ap(l+m  , j) = ap(l+m  , j) + r(m,j,ip,jp)*dp(l+m+n,jj); end do
         end if
        end if
        if(jp.gt.1.and.nz(j)) then
-        do i=1,ni;  a(i+m,jj) = a(i+m,jj) + r(i,j,ip,jp)*d(i  , j); end do
+        do m=1,2*ks-1;  ap(l+m+n,jj) = ap(l+m+n,jj) + r(m,j,ip,jp)*dp(l+m  , j); end do
         if(ip.gt.1) then
-         do i=1,ni; a(i  ,jj) = a(i  ,jj) + r(i,j,ip,jp)*d(i+m, j); end do
+         do m=1,2*ks-1; ap(l+m  ,jj) = ap(l+m  ,jj) + r(m,j,ip,jp)*dp(l+m+n, j); end do
         end if
        end if
       end do; end do; end do
+      a = ap(1:ns,:)
+
+! ... far part, first the sums over i without restrictions:
+!     v1(i',j') = SUM_i f1(i,i')*d(i,j'),   v4(i',j') = SUM_i f4(i,i')*d(i,j')
+
+      v1 = 0.d0; v4 = 0.d0
+      do j=1,ns; if(.not.nz(j)) Cycle
+       do ip=1,ks; n=ip-1
+        do i=1,ns-n
+         v1(i+n,j) = v1(i+n,j) + f(i,ip,1)*d(i,j)
+         v4(i+n,j) = v4(i+n,j) + f(i,ip,4)*d(i,j)
+        end do
+        if(ip.eq.1) Cycle
+        do i=1,ns-n
+         v1(i,j) = v1(i,j) + f(i,ip,1)*d(i+n,j)
+         v4(i,j) = v4(i,j) + f(i,ip,4)*d(i+n,j)
+        end do
+       end do
+      end do
+
+! ... then sums over j' = jj;  restrictions are for the smaller indexes:
+!     min(i,i') <= min(j,j')-ks   or   min(i,i') >= min(j,j')+ks
+
+      do j=1,ns
+      do jj=max(1,j-ks+1),min(ns,j+ks-1); if(.not.nz(jj)) Cycle
+       l=min(j,jj); jp=abs(j-jj)+1
+
+       i2=l-ks
+       if(i2.ge.1) then
+        c = f(l,jp,2)
+        a(1:i2,j) = a(1:i2,j) + c*v1(1:i2,jj)
+        do n=i2+1,min(ns,i2+ks-1); do i=n-ks+1,i2; if(i.lt.1) Cycle
+         a(n,j) = a(n,j) + c*f(i,n-i+1,1)*d(i,jj)
+        end do; end do
+       end if
+
+       i1=l+ks
+       if(i1.le.ns) then
+        c = f(l,jp,3)
+        a(i1:ns,j) = a(i1:ns,j) + c*v4(i1:ns,jj)
+        do n=i1,min(ns,i1+ks-2); do i=n-ks+1,i1-1
+         a(n,j) = a(n,j) - c*f(i,n-i+1,4)*d(i,jj)
+        end do; end do
+       end if
+
+      end do; end do
 
       End Subroutine convol_ss4
+! <<< LPM-BAND  (end)
 ! <<< LPM-SPEED (end)
 
 
@@ -2965,6 +3060,74 @@
 
 
 
+! >>> LPM-BAND (begin)
+!======================================================================
+      Subroutine mrk_band(ns,ks,nv,kk,ksi,ksj,a1,a2,b1,b2,dd,r,f)
+!======================================================================
+!     Cell algorithm for the compact storage (see module DBS_integrals),
+!     the same for all types of integrals.
+!     ksi,ksj - order of splines for variables i and j
+!     a1,a2   - moments for cells iv < jv:   a1(ii,iv)*a2(jj,jv)
+!     b1,b2   - moments for cells iv > jv:   b1(jj,jv)*b2(ii,iv)
+!     dd      - integrals for diagonal cells, iv = jv
+!     r,f     - resulting band and moments of whole splines
+!----------------------------------------------------------------------
+      Implicit none
+      Integer, intent(in) :: ns,ks,nv,kk,ksi,ksj
+      Real(8), intent(in) :: a1(kk,nv),a2(kk,nv),b1(kk,nv),b2(kk,nv), &
+                             dd(kk,kk,nv)
+      Real(8), intent(out) :: r(2*ks-1,ns,ks,ks), f(ns,ks,4)
+      Integer :: i,j, ii,jj, iv,jv, ih,jh, ihp,jhp, ip,jp, m
+      Real(8) :: c
+
+      r=0.d0; f=0.d0
+
+! ... near part, |i-j| < ks:
+
+      DO jv=1,nv;    jj = 0
+      DO jh = 1,ksj; j  = jv  + jh - 1
+      DO jhp=jh,ksj; jp = jhp - jh + 1
+                     jj = jj  + 1
+
+      DO iv=max(1,jv-2*ks),min(nv,jv+2*ks);  ii = 0
+      DO ih=  1,ksi; i  = iv  + ih - 1;      m  = i-j+ks
+      DO ihp=ih,ksi; ip = ihp - ih + 1
+                     ii = ii  + 1
+
+          if(m.lt.1.or.m.gt.2*ks-1) Cycle
+
+          if     ( iv < jv ) then;   c = a1(ii,iv)*a2(jj,jv)
+          else if( iv > jv ) then;   c = b1(jj,jv)*b2(ii,iv)
+          else;                      c = dd(ii,jj,iv)
+          end if
+
+          r(m,j,ip,jp) = r(m,j,ip,jp) +  c
+
+      END DO;  END DO;  END DO
+      END DO;  END DO;  END DO
+
+! ... far part, moments of the products of two splines:
+
+      DO iv=1,nv;    ii = 0
+      DO ih = 1,ksi; i  = iv  + ih - 1
+      DO ihp=ih,ksi; ip = ihp - ih + 1
+                     ii = ii  + 1
+       f(i,ip,1) = f(i,ip,1) + a1(ii,iv)
+       f(i,ip,4) = f(i,ip,4) + b2(ii,iv)
+      END DO;  END DO;  END DO
+
+      DO jv=1,nv;    jj = 0
+      DO jh = 1,ksj; j  = jv  + jh - 1
+      DO jhp=jh,ksj; jp = jhp - jh + 1
+                     jj = jj  + 1
+       f(j,jp,2) = f(j,jp,2) + a2(jj,jv)
+       f(j,jp,3) = f(j,jp,3) + b1(jj,jv)
+      END DO;  END DO;  END DO
+
+      End Subroutine mrk_band
+! <<< LPM-BAND (end)
+
+
 !======================================================================
       Subroutine mrk_pppp(k)
 !======================================================================
@@ -2978,9 +3141,7 @@
 
       Implicit none
       Integer, intent(in) :: k
-      Integer :: i,j, ii,jj, iv,jv, ih,jh, ihp,jhp, ip,jp
       Integer, external :: Icheck_rka
-      Real(8) :: c
 
 ! ... check the need of calculations
 
@@ -2990,6 +3151,7 @@
       if(itype == 'pppp' .and. krk == k) Return
       if (associated(rkb)) nullify(rkb)
       rkb => rka(:,:,:,:,k,1)
+      rkf => rkfa(:,:,:,k,1)                                 ! LPM-BAND
       if(irka(k,1) == 1) then
        krk=k; itype = 'pppp'
        Return
@@ -3003,27 +3165,9 @@
 
 ! ... generate the rkb array
 
-      rkb=0.d0
-
-      DO jv=1,nv;    jj = 0
-      DO jh = 1,ksp; j  = jv  + jh - 1
-      DO jhp=jh,ksp; jp = jhp - jh + 1
-                     jj = jj  + 1
-
-      DO iv=1,nv;    ii = 0
-      DO ih=  1,ksp; i  = iv  + ih - 1
-      DO ihp=ih,ksp; ip = ihp - ih + 1
-                     ii = ii  + 1
-
-          if     ( iv < jv ) then;   c = rkd1(ii,iv)*rkd2(jj,jv)
-          else if( iv > jv ) then;   c = rkd1(jj,jv)*rkd2(ii,iv)
-          else;                      c = rkd(ii,jj,iv)
-          end if
-
-          rkb(i,j,ip,jp) = rkb(i,j,ip,jp) +  c
-
-      END DO;  END DO;  END DO
-      END DO;  END DO;  END DO
+! >>> LPM-BAND (begin): cell loops are in mrk_band
+      Call mrk_band(ns,ks,nv,kk,ksp,ksp,rkd1,rkd2,rkd1,rkd2,rkd,rkb,rkf)
+! <<< LPM-BAND (end)
 
       krk=k; itype = 'pppp'; irka(k,1)=1
 
@@ -3147,9 +3291,7 @@
 
       Implicit none
       Integer, intent(in) :: k
-      Integer :: i,j, ii,jj, iv,jv, ih,jh, ihp,jhp, ip,jp
       Integer, external :: Icheck_rka
-      Real(8) :: c
 
 ! ... check the need of calculations
 
@@ -3159,6 +3301,7 @@
       if(itype == 'pqpq' .and. krk == k) Return
       if (associated(rkb)) nullify(rkb)
       rkb => rka(:,:,:,:,k,3)
+      rkf => rkfa(:,:,:,k,3)                                 ! LPM-BAND
       if(irka(k,3) == 1) then
        krk=k; itype = 'pqpq'
        Return
@@ -3175,27 +3318,9 @@
 
 ! ... generate the rkb array
 
-      rkb=0.d0
-
-      DO jv = 1,nv;   jj = 0
-      DO jh = 1,ksq;  j  = jv  + jh - 1
-      DO jhp=jh,ksq;  jp = jhp - jh + 1
-                      jj = jj  + 1
-
-      DO iv = 1,nv;   ii = 0
-      DO ih = 1,ksp;  i  = iv  + ih - 1
-      DO ihp=ih,ksp;  ip = ihp - ih + 1
-                      ii = ii  + 1
-
-          if     ( iv < jv ) then;   c = rkd1(ii,iv)*rkd2(jj,jv)
-          else if( iv > jv ) then;   c = rkd3(jj,jv)*rkd4(ii,iv)
-          else;                      c = rkd(ii,jj,iv)
-          end if
-
-          rkb(i,j,ip,jp) = rkb(i,j,ip,jp) +  c
-
-      END DO;  END DO;  END DO
-      END DO;  END DO;  END DO
+! >>> LPM-BAND (begin): cell loops are in mrk_band
+      Call mrk_band(ns,ks,nv,kk,ksp,ksq,rkd1,rkd2,rkd3,rkd4,rkd,rkb,rkf)
+! <<< LPM-BAND (end)
 
       krk=k; itype = 'pqpq'; irka(k,3) = 1
 
@@ -3329,9 +3454,7 @@
 
       Implicit none
       Integer, intent(in) :: k
-      Integer :: i,j, ii,jj, iv,jv, ih,jh, ihp,jhp, ip,jp
       Integer, external :: Icheck_rka
-      Real(8) :: c
 
 ! ... check the need of calculations
 
@@ -3341,6 +3464,7 @@
       if(itype == 'qpqp' .and. krk == k) Return
       if (associated(rkb)) nullify(rkb)
       rkb => rka(:,:,:,:,k,4)
+      rkf => rkfa(:,:,:,k,4)                                 ! LPM-BAND
       if(irka(k,4) == 1) then
        krk=k; itype = 'qpqp'
        Return
@@ -3357,27 +3481,9 @@
 
 ! ... generate the rkb array
 
-      rkb=0.d0
-
-      DO jv = 1,nv;   jj = 0
-      DO jh = 1,ksp;  j  = jv  + jh - 1
-      DO jhp=jh,ksp;  jp = jhp - jh + 1
-                      jj = jj  + 1
-
-      DO iv=1,nv;     ii = 0
-      DO ih=  1,ksq;  i  = iv  + ih - 1
-      DO ihp=ih,ksq;  ip = ihp - ih + 1
-                      ii = ii  + 1
-
-          if     ( iv < jv ) then;   c = rkd3(ii,iv)*rkd4(jj,jv)
-          else if( iv > jv ) then;   c = rkd1(jj,jv)*rkd2(ii,iv)
-          else;                      c = rkd(ii,jj,iv)
-          end if
-
-          rkb(i,j,ip,jp) = rkb(i,j,ip,jp) +  c
-
-      END DO;  END DO;  END DO
-      END DO;  END DO;  END DO
+! >>> LPM-BAND (begin): cell loops are in mrk_band
+      Call mrk_band(ns,ks,nv,kk,ksq,ksp,rkd3,rkd4,rkd1,rkd2,rkd,rkb,rkf)
+! <<< LPM-BAND (end)
 
       krk=k; itype = 'qpqp'; irka(k,4) = 1
 
@@ -3511,9 +3617,7 @@
 
       Implicit none
       Integer, intent(in) :: k
-      Integer :: i,j, ii,jj, iv,jv, ih,jh, ihp,jhp, ip,jp
       Integer, external :: Icheck_rka
-      Real(8) :: c
 
 ! ... check the need of calculations
 
@@ -3523,6 +3627,7 @@
       if(itype == 'qqqq' .and. krk == k) Return
       if (associated(rkb)) nullify(rkb)
       rkb => rka(:,:,:,:,k,2)
+      rkf => rkfa(:,:,:,k,2)                                 ! LPM-BAND
       if(irka(k,2) == 1) then
        krk=k; itype = 'qqqq'
        Return
@@ -3536,27 +3641,9 @@
 
 ! ... generate the rkb array
 
-      rkb=0.d0
-
-      DO jv=1,nv;    jj = 0
-      DO jh = 1,ksq; j  = jv  + jh - 1
-      DO jhp=jh,ksq; jp = jhp - jh + 1
-                     jj = jj  + 1
-
-      DO iv=1,nv;    ii = 0
-      DO ih=  1,ksq; i  = iv  + ih - 1
-      DO ihp=ih,ksq; ip = ihp - ih + 1
-                     ii = ii  + 1
-
-          if     ( iv < jv ) then;   c = rkd1(ii,iv)*rkd2(jj,jv)
-          else if( iv > jv ) then;   c = rkd1(jj,jv)*rkd2(ii,iv)
-          else;                      c = rkd(ii,jj,iv)
-          end if
-
-          rkb(i,j,ip,jp) = rkb(i,j,ip,jp) +  c
-
-      END DO;  END DO;  END DO
-      END DO;  END DO;  END DO
+! >>> LPM-BAND (begin): cell loops are in mrk_band
+      Call mrk_band(ns,ks,nv,kk,ksq,ksq,rkd1,rkd2,rkd1,rkd2,rkd,rkb,rkf)
+! <<< LPM-BAND (end)
 
       krk=k; itype = 'qqqq'; irka(k,2) = 1
 
