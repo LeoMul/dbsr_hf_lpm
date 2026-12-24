@@ -563,7 +563,9 @@
        Do i=1,nconf
         qsum(io)=qsum(io) + iqconf(i,io)*weight(i)
        End do
-       i = INT(qsum(io)); if(i.eq.jbs(i)+1) clsd(io)=.TRUE.
+! >>> LPM-FIX (begin): was  i = INT(qsum(io)); if(i.eq.jbs(i)+1)  - wrong index for jbs
+       if(abs(qsum(io)-jbs(io)-1).lt.1.d-8) clsd(io)=.TRUE.
+! <<< LPM-FIX (end)
       End do
 
       End Subroutine Read_confs
